@@ -7,25 +7,41 @@ from src.messages import help_cmd_telegram, loading_logic
 
 # Methods
 
+def get_discord_author_name(author):
+    """Return a useful Discord display name even when the server nickname is unset."""
+    return (
+        getattr(author, "display_name", None)
+        or getattr(author, "nick", None)
+        or getattr(author, "name", None)
+        or "Unknown user"
+    )
+
+
 def print_msg_on_console(message):
     if message.attachments != []: # Si hay attachment, tiene link
         for elem in message.attachments:
-            dprint(f"{message.author.nick}: {elem.url}")
+            dprint(f"{get_discord_author_name(message.author)}: {elem.url}")
     else: # Si no hay attachment, probablemente es solo texto...
-        dprint(f"{message.author.nick}: {message.content}")
+        dprint(f"{get_discord_author_name(message.author)}: {message.content}")
 
 def build_and_send_telegram_message(tgBot, message):
     '''
     Crea y envia un mensaje a telegram
     '''
-    tgBot.send_message(chat_id=getenv("TELEGRAM_CHAT_ID"), text=f"{message.author.nick}: {message.content}")
+    tgBot.send_message(
+        chat_id=getenv("TELEGRAM_CHAT_ID"),
+        text=f"{get_discord_author_name(message.author)}: {message.content}",
+    )
 
 def send_attachments_to_telegram(tgBot, message):
     '''
         Crea y envia videos/imagenes como un link a telegram
     '''
     for elem in message.attachments:
-            tgBot.send_message(chat_id=getenv("TELEGRAM_CHAT_ID"), text=f"{message.author.nick}: {elem.url}")
+        tgBot.send_message(
+            chat_id=getenv("TELEGRAM_CHAT_ID"),
+            text=f"{get_discord_author_name(message.author)}: {elem.url}",
+        )
 
 # Load Methods
 def load_discord_logic(client, telegramBot):

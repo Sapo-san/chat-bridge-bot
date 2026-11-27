@@ -51,3 +51,6 @@ En carpeta raiz, crear archivo ```.env``` con las siguientes variables:
 Los mensajes predeterminados del bot ya están incluidos en el proyecto; no es necesario crear archivos adicionales.
 
 Después de instalar dependencias, inciar bot con ```python main.py```
+
+## Ejecutar pruebas
+Desde la carpeta raiz, ejecutar ```python -m unittest discover -v```. Las pruebas usan dobles de prueba para no necesitar tokens ni conectarse a Discord o Telegram.
