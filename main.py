@@ -1,97 +1,105 @@
-# External libraries
-import logging
-from time import sleep
-from sys import exit
-from os import getenv
-from dotenv import load_dotenv
-from discord import Client as discordClient
-from telegram.ext import Updater
-from threading import Thread
 import asyncio
+import logging
+from os import getenv
 
+import discord
+from dotenv import load_dotenv
+from telegram.ext import Application
 
-# My Libraries
 from src.discordBot import load_discord_logic
-from src.telegramBot import load_telegram_logic
 from src.messages import missing_env_vars
+from src.telegramBot import load_telegram_logic
+
+
+REQUIRED_ENV_VARS = (
+    "DISCORD_BOT_TOKEN",
+    "TELEGRAM_BOT_TOKEN",
+    "TELEGRAM_CHAT_ID",
+    "DISCORD_CHANNEL_ID",
+)
+
 
 def verify_env():
-    '''
-        Revisa que el .env tiene las variables correspondientes
-    '''
-    missing_variables = []
+    """Check that all required environment variables are present."""
+    missing_variables = [
+        variable for variable in REQUIRED_ENV_VARS if not getenv(variable)
+    ]
 
-    if True: # esto para esconder indentado y achicar funcion en editor de código
-        if not getenv('DISCORD_BOT_TOKEN'):
-            missing_variables.append('DISCORD_BOT_TOKEN')
-
-        if not getenv('TELEGRAM_BOT_TOKEN'):
-            missing_variables.append('TELEGRAM_BOT_TOKEN')
-
-        if not getenv('TELEGRAM_CHAT_ID'):
-            missing_variables.append('TELEGRAM_CHAT_ID')
-
-        if not getenv('DISCORD_CHANNEL_ID'):
-            missing_variables.append('DISCORD_CHANNEL_ID')
-
-    if len(missing_variables) == 0:
+    if not missing_variables:
         return True
-    else:
-        print(missing_env_vars)
-        [print(" - " + var) for var in missing_variables]
-        return False
+
+    print(missing_env_vars)
+    for variable in missing_variables:
+        print(f" - {variable}")
+    return False
+
+
+async def run_services(discord_bot, telegram_application, discord_token):
+    """Run both clients on one asyncio loop and shut them down cleanly."""
+    updater = telegram_application.updater
+    if updater is None:
+        raise RuntimeError("The Telegram application must have an updater enabled.")
+
+    initialized = False
+    polling_started = False
+    application_started = False
+
+    try:
+        await telegram_application.initialize()
+        initialized = True
+
+        await updater.start_polling()
+        polling_started = True
+
+        await telegram_application.start()
+        application_started = True
+
+        await discord_bot.start(discord_token)
+    finally:
+        try:
+            if polling_started:
+                await updater.stop()
+        finally:
+            try:
+                if application_started:
+                    await telegram_application.stop()
+            finally:
+                try:
+                    if initialized:
+                        await telegram_application.shutdown()
+                finally:
+                    await discord_bot.close()
+
 
 def main():
-    # verificar que el .env está correcto
     load_dotenv()
     if not verify_env():
-        return exit(1)
-    
-    # Cargar tokens
-    ds_token = getenv('DISCORD_BOT_TOKEN')
-    tg_token = getenv('TELEGRAM_BOT_TOKEN')
-    
-    # Cargando Bot de Discord
-    discordBot = discordClient()
-    
-    # Cargando Bot de Telegram
-    telegramBot = Updater(tg_token, use_context=True)
-    
-    # Inicializando logica y threads de cada bots
-    loop = asyncio.get_event_loop()
-    loop.create_task(discordBot.start(ds_token))
-    load_discord_logic(discordBot, telegramBot)
-    td = Thread(None, target=loop.run_forever, daemon=True)
-    td.name = "Discord Thread"
+        raise SystemExit(1)
 
-    load_telegram_logic(telegramBot, discordBot)
-    tt = Thread(None, target=telegramBot.start_polling, daemon=True)
-    tt.name = "Telegram Thread"
+    discord_token = getenv("DISCORD_BOT_TOKEN")
+    telegram_token = getenv("TELEGRAM_BOT_TOKEN")
 
-    ## Iniciando ambos bots
-    # Discord
-    td.start()
+    intents = discord.Intents.default()
+    intents.message_content = True
+    discord_bot = discord.Client(intents=intents)
+    telegram_application = (
+        Application.builder().token(telegram_token).build()
+    )
 
-    
-    # Telegram
-    tt.start()
+    load_discord_logic(discord_bot, telegram_application.bot)
+    load_telegram_logic(telegram_application, discord_bot)
+
     try:
-        '''
-            Mantener thread principal funcionando
-            hacer .join() de los otros threads bloquea el thread
-            principal evitando que CTRL + C funcione.
-
-            PENDIENTE: implementar algo más elegante que esto
-            en el futuro
-        '''
-        while True:
-            sleep(5)
-            
-    except KeyboardInterrupt: # CTRL + C para detener bots
+        asyncio.run(
+            run_services(discord_bot, telegram_application, discord_token)
+        )
+    except KeyboardInterrupt:
         print("--- CTRL + C Detected ---")
-        exit(0)
+
 
 if __name__ == "__main__":
-    logging.basicConfig(level=logging.WARNING, format='%(asctime)s - %(levelname)s - %(message)s')
+    logging.basicConfig(
+        level=logging.WARNING,
+        format="%(asctime)s - %(levelname)s - %(message)s",
+    )
     main()
-    

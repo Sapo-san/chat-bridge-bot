@@ -1,12 +1,13 @@
-# External Libraries
-from os import getenv
-from telegram.ext import CommandHandler, MessageHandler, Filters
-from telegram import ParseMode
+"""Telegram handlers and helpers for the Discord/Telegram bridge."""
+
+from functools import partial
 from io import BytesIO
+from os import getenv
+
 from discord import File
+from telegram.constants import ParseMode
+from telegram.ext import CommandHandler, MessageHandler, filters
 
-
-# My libraries
 from src.terminal_logger import tprint
 import src.messages as m
 
@@ -43,191 +44,188 @@ def is_allowed_telegram_chat(update):
         return False
 
 
-async def build_and_send_discord_message(msg, discordBot):
-    '''
-    Crea y envia un mensaje a Discord
-    '''
+async def build_and_send_discord_message(message, discord_bot):
+    """Send a Telegram text message to the configured Discord channel."""
     channel_id = int(getenv("DISCORD_CHANNEL_ID"))
-    channel = discordBot.get_channel(channel_id)
+    channel = discord_bot.get_channel(channel_id)
     if channel:
-        author = get_telegram_author_name(msg["from_user"])
-        await channel.send(f"{author}: {msg['text']}")
+        author = get_telegram_author_name(message.from_user)
+        await channel.send(f"{author}: {message.text}")
 
-async def send_discord_image(author, caption, img, discordBot):
-    '''
-    Envia una imagen a Discord
-    '''
-    # Procesar imagen
-    processed_img = File(img, "image_from_telegram.png")
 
-    # Enviarla al canal
-    channel_id = int(getenv("DISCORD_CHANNEL_ID"))
-    channel = discordBot.get_channel(channel_id)
-
-    if caption == None:
-        caption = ""
-
+async def send_discord_image(author, caption, image, discord_bot):
+    """Send a Telegram photo to Discord."""
+    channel = discord_bot.get_channel(int(getenv("DISCORD_CHANNEL_ID")))
     if channel:
-        await channel.send(f"{author}: {caption}", file=processed_img)
+        await channel.send(
+            f"{author}: {caption or ''}",
+            file=File(image, "image_from_telegram.png"),
+        )
 
-async def send_discord_sticker(author, img, discordBot):
-    '''
-        Envia un sticker a Discord (como una imagen)
-    '''
-    # Procesar sticker (?)
-    processed_img = File(img, "image_from_telegram.png")
 
-    # Enviarla al canal
-    channel_id = int(getenv("DISCORD_CHANNEL_ID"))
-    channel = discordBot.get_channel(channel_id)
-
+async def send_discord_sticker(author, image, discord_bot):
+    """Send a Telegram sticker to Discord as an image file."""
+    channel = discord_bot.get_channel(int(getenv("DISCORD_CHANNEL_ID")))
     if channel:
-        await channel.send(f"{author} {m.sending_sticker}:", file=processed_img)
+        await channel.send(
+            f"{author} {m.sending_sticker}:",
+            file=File(image, "image_from_telegram.png"),
+        )
 
-async def send_discord_video(author, caption, video, discordBot):
-    '''
-        Envia un video a Discord
-    '''
-    # Procesar video
-    processed_img = File(video, "video_from_telegram.mp4")
 
-    # Enviarla al canal
-    channel_id = int(getenv("DISCORD_CHANNEL_ID"))
-    channel = discordBot.get_channel(channel_id)
-
-    if caption == None:
-        caption = ""
-
+async def send_discord_video(author, caption, video, discord_bot):
+    """Send a Telegram video to Discord."""
+    channel = discord_bot.get_channel(int(getenv("DISCORD_CHANNEL_ID")))
     if channel:
-        await channel.send(f"{author}: {caption}", file=processed_img)
+        await channel.send(
+            f"{author}: {caption or ''}",
+            file=File(video, "video_from_telegram.mp4"),
+        )
 
-async def send_discord_audio(author, audio, discordBot):
-    '''
-        Envia un audio a Discord
-    '''
-    # Procesar video
-    processed_audio = File(audio, "voice_message.ogg")
 
-    # Enviarla al canal
-    channel_id = int(getenv("DISCORD_CHANNEL_ID"))
-    channel = discordBot.get_channel(channel_id)
-
+async def send_discord_audio(author, audio, discord_bot):
+    """Send a Telegram voice message to Discord."""
+    channel = discord_bot.get_channel(int(getenv("DISCORD_CHANNEL_ID")))
     if channel:
-        await channel.send(f"{author}:", file=processed_audio)
+        await channel.send(
+            f"{author}:",
+            file=File(audio, "voice_message.ogg"),
+        )
 
-def load_telegram_logic(updater, discordBot):
+
+async def download_telegram_file(context, file_id):
+    """Download a Telegram file into memory using the async PTB API."""
+    telegram_file = await context.bot.get_file(file_id)
+    return BytesIO(await telegram_file.download_as_bytearray())
+
+
+async def cmd_help(update, context):
+    """Reply to the /help command."""
+    if update.effective_message:
+        await update.effective_message.reply_text(
+            text=m.help_cmd_telegram,
+            parse_mode=ParseMode.MARKDOWN_V2,
+        )
+
+
+async def non_cmd_error(update, context):
+    """Log Telegram callback errors without assuming their values are strings."""
+    message = getattr(update, "effective_message", None)
+    error = getattr(context, "error", None)
+    tprint(f"Update {message!r} caused error: {error!r}")
+
+
+async def read_and_resend_message(update, context, discord_bot):
+    if not is_allowed_telegram_chat(update):
+        return
+
+    message = update.effective_message
+    author_name = get_telegram_author_name(message.from_user)
+    tprint(f"{author_name}: {message.text}")
+    await build_and_send_discord_message(message, discord_bot)
+
+
+async def read_and_resend_photo(update, context, discord_bot):
+    if not is_allowed_telegram_chat(update):
+        return
+
+    message = update.effective_message
+    photo = message.photo[-1]
+    image = await download_telegram_file(context, photo.file_id)
+    author_name = get_telegram_author_name(message.from_user)
+    caption = message.caption
+
+    if caption:
+        tprint(
+            f"{author_name} {m.sending_image_1} (ID:{photo.file_id}) "
+            f"{m.sending_image_2} {caption}"
+        )
+    else:
+        tprint(f"{author_name} {m.sending_image_1} (ID:{photo.file_id})")
+
+    await send_discord_image(author_name, caption, image, discord_bot)
+
+
+async def read_and_resend_sticker(update, context, discord_bot):
+    if not is_allowed_telegram_chat(update):
+        return
+
+    message = update.effective_message
+    sticker = message.sticker
+    image = await download_telegram_file(context, sticker.file_id)
+    author_name = get_telegram_author_name(message.from_user)
+
+    tprint(f"{author_name} {m.sending_sticker} (ID:{sticker.file_id})")
+    await send_discord_sticker(author_name, image, discord_bot)
+
+
+async def read_and_resend_video(update, context, discord_bot):
+    if not is_allowed_telegram_chat(update):
+        return
+
+    message = update.effective_message
+    video = message.video
+    video_file = await download_telegram_file(context, video.file_id)
+    author_name = get_telegram_author_name(message.from_user)
+    caption = message.caption
+
+    if caption:
+        tprint(
+            f"{author_name} {m.sending_video_1} (ID:{video.file_id}) "
+            f"{m.sending_video_2} {caption}"
+        )
+    else:
+        tprint(f"{author_name} {m.sending_video_1} (ID:{video.file_id})")
+
+    await send_discord_video(author_name, caption, video_file, discord_bot)
+
+
+async def read_and_resend_audio(update, context, discord_bot):
+    if not is_allowed_telegram_chat(update):
+        return
+
+    message = update.effective_message
+    voice = message.voice
+    audio = await download_telegram_file(context, voice.file_id)
+    author_name = get_telegram_author_name(message.from_user)
+
+    tprint(f"{author_name} {m.sending_voice} (ID:{voice.file_id})")
+    await send_discord_audio(author_name, audio, discord_bot)
+
+
+def load_telegram_logic(application, discord_bot):
+    """Register Telegram handlers on the PTB Application."""
     tprint(m.loading_logic)
 
-    ### Definición de handlers
-    # ------ Comandos y Logging de errores ------
-    def cmd_help(update, context):
-        # responder comando de /help en telegram
-        update.message.reply_text(text=m.help_cmd_telegram, parse_mode=ParseMode.MARKDOWN_V2)
-
-    def non_cmd_error(update, context):
-        # Logear el error sin asumir que el update o el error son cadenas.
-        message = getattr(update, "effective_message", None)
-        error = getattr(context, "error", None)
-        tprint(f"Update {message!r} caused error: {error!r}")
-
-    # ------ Funciones de Puente a Discord ------
-    def read_and_resend_message(update, context):
-        if not is_allowed_telegram_chat(update):
-            return
-
-        # Si es mensaje del grupo, registrarlo y reenviarlo a Discord.
-        message_author = update['message']['from_user']
-        author_name = get_telegram_author_name(message_author)
-        tprint(f"{author_name}: {update['message']['text']}")
-        discordBot.loop.create_task(
-            build_and_send_discord_message(update['message'], discordBot)
+    application.add_handler(CommandHandler("help", cmd_help))
+    application.add_handler(
+        MessageHandler(
+            filters.TEXT & ~filters.COMMAND,
+            partial(read_and_resend_message, discord_bot=discord_bot),
         )
-    
-    def read_and_resend_photo(update, context):
-        '''
-            Envia imagen a discord
-        '''
-        if not is_allowed_telegram_chat(update):
-            return
-
-        img_file = context.bot.get_file(update.message.photo[-1].file_id)
-        byte_img =  BytesIO(img_file.download_as_bytearray())
-
-        photo_caption = update['message']['caption']
-        message_author = get_telegram_author_name(update['message']['from_user'])
-
-        # printeamos en consola el usuario y su mensaje
-        if photo_caption != None:
-            tprint(f'{message_author} {m.sending_image_1} (ID:{update.message.photo[-1].file_id}) {m.sending_image_2} {photo_caption}')
-        else:
-            tprint(f'{message_author} {m.sending_image_1} (ID:{update.message.photo[-1].file_id})')
-
-        discordBot.loop.create_task(send_discord_image(message_author, photo_caption, byte_img, discordBot))
-
-    def read_and_resend_sticker(update, context):
-        '''
-            Envia Sticker como imagen
-        '''
-        if not is_allowed_telegram_chat(update):
-            return
-
-        img_file = context.bot.get_file(update.message.sticker.file_id)
-        byte_img =  BytesIO(img_file.download_as_bytearray())
-
-        message_author = get_telegram_author_name(update['message']['from_user'])
-
-        tprint(f'{message_author} {m.sending_sticker} (ID:{update.message.sticker.file_id})')
-
-        discordBot.loop.create_task(send_discord_sticker(message_author, byte_img, discordBot))
-
-    def read_and_resend_video(update, context):
-        '''
-            Envia video a discord
-        '''
-        if not is_allowed_telegram_chat(update):
-            return
-
-        video_file = context.bot.get_file(update.message.video.file_id)
-        byte_video = BytesIO(video_file.download_as_bytearray())
-
-        video_caption = update['message']['caption']
-        message_author = get_telegram_author_name(update['message']['from_user'])
-
-        # printeamos en consola el usuario y su mensaje
-        if video_caption != None:
-            tprint(f'{message_author} {m.sending_video_1} (ID:{update.message.video.file_id}) {m.sending_video_2} {video_caption}')
-        else:
-            tprint(f'{message_author} {m.sending_video_1} (ID:{update.message.video.file_id})')
-
-        discordBot.loop.create_task(send_discord_video(message_author, video_caption, byte_video, discordBot))
-
-    def read_and_resend_audio(update, context):
-        '''
-            Envia video a discord
-        '''
-        if not is_allowed_telegram_chat(update):
-            return
-
-        audio_file = context.bot.get_file(update.message.voice.file_id)
-        byte_video = BytesIO(audio_file.download_as_bytearray())
-
-        message_author = get_telegram_author_name(update['message']['from_user'])
-
-        # printeamos en consola el usuario y su mensaje
-        tprint(f'{message_author} {m.sending_voice} (ID:{update.message.voice.file_id})')
-
-        discordBot.loop.create_task(send_discord_audio(message_author, byte_video, discordBot))
-    ## Registrando handlers para el funcionamiento del bot 
-
-    # Contestar comandos en telegram
-    updater.dispatcher.add_handler(CommandHandler("help", cmd_help))
-
-    # Añadiendo Handlers para que funcione el puente a discord
-    updater.dispatcher.add_handler(MessageHandler(Filters.text, read_and_resend_message))
-    updater.dispatcher.add_handler(MessageHandler(Filters.photo, read_and_resend_photo))
-    updater.dispatcher.add_handler(MessageHandler(Filters.sticker, read_and_resend_sticker))
-    updater.dispatcher.add_handler(MessageHandler(Filters.video, read_and_resend_video))
-    updater.dispatcher.add_handler(MessageHandler(Filters.voice, read_and_resend_audio))
-
-    # log all errors
-    updater.dispatcher.add_error_handler(non_cmd_error)
+    )
+    application.add_handler(
+        MessageHandler(
+            filters.PHOTO,
+            partial(read_and_resend_photo, discord_bot=discord_bot),
+        )
+    )
+    application.add_handler(
+        MessageHandler(
+            filters.Sticker.ALL,
+            partial(read_and_resend_sticker, discord_bot=discord_bot),
+        )
+    )
+    application.add_handler(
+        MessageHandler(
+            filters.VIDEO,
+            partial(read_and_resend_video, discord_bot=discord_bot),
+        )
+    )
+    application.add_handler(
+        MessageHandler(
+            filters.VOICE,
+            partial(read_and_resend_audio, discord_bot=discord_bot),
+        )
+    )
+    application.add_error_handler(non_cmd_error)

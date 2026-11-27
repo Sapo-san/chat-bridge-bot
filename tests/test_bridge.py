@@ -19,6 +19,14 @@ class FakeMessageHandler:
         self.callback = callback
 
 
+class FakeFilter:
+    def __and__(self, other):
+        return self
+
+    def __invert__(self):
+        return self
+
+
 class FakeCommandHandler:
     def __init__(self, command, callback):
         self.command = command
@@ -42,20 +50,29 @@ def install_platform_stubs():
     discord = types.ModuleType("discord")
     discord.Client = type("Client", (), {})
     discord.File = FakeDiscordFile
+    discord.Intents = type(
+        "Intents",
+        (),
+        {"default": classmethod(lambda cls: types.SimpleNamespace())},
+    )
 
     telegram = types.ModuleType("telegram")
-    telegram.ParseMode = type("ParseMode", (), {"MARKDOWN_V2": "MarkdownV2"})
+    telegram_constants = types.ModuleType("telegram.constants")
+    telegram_constants.ParseMode = type(
+        "ParseMode", (), {"MARKDOWN_V2": "MarkdownV2"}
+    )
 
     telegram_ext = types.ModuleType("telegram.ext")
-    telegram_ext.Updater = type("Updater", (), {})
+    telegram_ext.Application = type("Application", (), {})
     telegram_ext.CommandHandler = FakeCommandHandler
     telegram_ext.MessageHandler = FakeMessageHandler
-    telegram_ext.Filters = types.SimpleNamespace(
-        text=object(),
-        photo=object(),
-        sticker=object(),
-        video=object(),
-        voice=object(),
+    telegram_ext.filters = types.SimpleNamespace(
+        TEXT=FakeFilter(),
+        COMMAND=FakeFilter(),
+        PHOTO=FakeFilter(),
+        Sticker=types.SimpleNamespace(ALL=FakeFilter()),
+        VIDEO=FakeFilter(),
+        VOICE=FakeFilter(),
     )
 
     dotenv = types.ModuleType("dotenv")
@@ -69,12 +86,13 @@ def install_platform_stubs():
         "discord": discord,
         "dotenv": dotenv,
         "telegram": telegram,
+        "telegram.constants": telegram_constants,
         "telegram.ext": telegram_ext,
         "src.terminal_logger": logger,
     }
 
     with patch.dict(sys.modules, modules):
-        from main import verify_env
+        from main import run_services, verify_env
         from src.discordBot import (
             build_and_send_telegram_message,
             get_discord_author_name,
@@ -83,13 +101,14 @@ def install_platform_stubs():
         import src.telegramBot as telegram_bot_module
         from src.telegramBot import (
             build_and_send_discord_message,
+            download_telegram_file,
             get_telegram_author_name,
+            load_telegram_logic,
             send_discord_audio,
             send_discord_image,
             send_discord_sticker,
             send_discord_video,
             is_allowed_telegram_chat,
-            load_telegram_logic,
         )
 
     return {
@@ -98,6 +117,7 @@ def install_platform_stubs():
         "get_discord_author_name": get_discord_author_name,
         "send_attachments_to_telegram": send_attachments_to_telegram,
         "build_and_send_discord_message": build_and_send_discord_message,
+        "download_telegram_file": download_telegram_file,
         "get_telegram_author_name": get_telegram_author_name,
         "telegram_bot_module": telegram_bot_module,
         "send_discord_audio": send_discord_audio,
@@ -106,6 +126,7 @@ def install_platform_stubs():
         "send_discord_video": send_discord_video,
         "is_allowed_telegram_chat": is_allowed_telegram_chat,
         "load_telegram_logic": load_telegram_logic,
+        "run_services": run_services,
     }
 
 
@@ -145,33 +166,77 @@ class ConfigurationTests(unittest.TestCase):
             self.assertIn(variable, output.getvalue())
 
 
+class ServiceLifecycleTests(unittest.TestCase):
+    def test_run_services_starts_and_stops_both_clients(self):
+        updater = types.SimpleNamespace(
+            start_polling=AsyncMock(),
+            stop=AsyncMock(),
+        )
+        telegram_application = types.SimpleNamespace(
+            updater=updater,
+            initialize=AsyncMock(),
+            start=AsyncMock(),
+            stop=AsyncMock(),
+            shutdown=AsyncMock(),
+        )
+        discord_bot = types.SimpleNamespace(
+            start=AsyncMock(),
+            close=AsyncMock(),
+        )
+
+        asyncio.run(
+            BOT_FUNCTIONS["run_services"](
+                discord_bot,
+                telegram_application,
+                "discord-token",
+            )
+        )
+
+        telegram_application.initialize.assert_awaited_once()
+        updater.start_polling.assert_awaited_once()
+        telegram_application.start.assert_awaited_once()
+        discord_bot.start.assert_awaited_once_with("discord-token")
+        updater.stop.assert_awaited_once()
+        telegram_application.stop.assert_awaited_once()
+        telegram_application.shutdown.assert_awaited_once()
+        discord_bot.close.assert_awaited_once()
+
+
 class TextBridgeTests(unittest.TestCase):
     def test_discord_text_is_sent_to_telegram(self):
-        telegram_bot = Mock()
+        telegram_bot = Mock(send_message=AsyncMock())
         message = types.SimpleNamespace(
             author=types.SimpleNamespace(nick="alice"),
             content="hello from Discord",
         )
 
         with patch.dict("os.environ", {"TELEGRAM_CHAT_ID": "123"}):
-            BOT_FUNCTIONS["build_and_send_telegram_message"](telegram_bot, message)
+            asyncio.run(
+                BOT_FUNCTIONS["build_and_send_telegram_message"](
+                    telegram_bot, message
+                )
+            )
 
-        telegram_bot.send_message.assert_called_once_with(
+        telegram_bot.send_message.assert_awaited_once_with(
             chat_id="123",
             text="alice: hello from Discord",
         )
 
     def test_discord_author_without_nickname_uses_display_name(self):
-        telegram_bot = Mock()
+        telegram_bot = Mock(send_message=AsyncMock())
         message = types.SimpleNamespace(
             author=types.SimpleNamespace(nick=None, display_name="Alice"),
             content="hello",
         )
 
         with patch.dict("os.environ", {"TELEGRAM_CHAT_ID": "123"}):
-            BOT_FUNCTIONS["build_and_send_telegram_message"](telegram_bot, message)
+            asyncio.run(
+                BOT_FUNCTIONS["build_and_send_telegram_message"](
+                    telegram_bot, message
+                )
+            )
 
-        telegram_bot.send_message.assert_called_once_with(
+        telegram_bot.send_message.assert_awaited_once_with(
             chat_id="123",
             text="Alice: hello",
         )
@@ -189,13 +254,15 @@ class TextBridgeTests(unittest.TestCase):
         discord_bot = Mock()
         discord_bot.get_channel.return_value = channel
         message = {
-            "from_user": {"username": "bob"},
+            "from_user": types.SimpleNamespace(username="bob"),
             "text": "hello from Telegram",
         }
 
         with patch.dict("os.environ", {"DISCORD_CHANNEL_ID": "456"}):
             asyncio.run(
-                BOT_FUNCTIONS["build_and_send_discord_message"](message, discord_bot)
+                BOT_FUNCTIONS["build_and_send_discord_message"](
+                    types.SimpleNamespace(**message), discord_bot
+                )
             )
 
         discord_bot.get_channel.assert_called_once_with(456)
@@ -206,24 +273,28 @@ class TextBridgeTests(unittest.TestCase):
         discord_bot = Mock()
         discord_bot.get_channel.return_value = channel
         message = {
-            "from_user": {
-                "username": None,
-                "first_name": "Ada",
-                "last_name": "Lovelace",
-            },
+            "from_user": types.SimpleNamespace(
+                username=None,
+                first_name="Ada",
+                last_name="Lovelace",
+            ),
             "text": "hello",
         }
 
         with patch.dict("os.environ", {"DISCORD_CHANNEL_ID": "456"}):
             asyncio.run(
-                BOT_FUNCTIONS["build_and_send_discord_message"](message, discord_bot)
+                BOT_FUNCTIONS["build_and_send_discord_message"](
+                    types.SimpleNamespace(**message), discord_bot
+                )
             )
 
         channel.send.assert_awaited_once_with("Ada Lovelace: hello")
 
     def test_telegram_author_without_name_uses_fallback(self):
         self.assertEqual(
-            BOT_FUNCTIONS["get_telegram_author_name"]({"username": None}),
+            BOT_FUNCTIONS["get_telegram_author_name"](
+                types.SimpleNamespace(username=None, first_name=None, last_name=None)
+            ),
             "Unknown user",
         )
 
@@ -241,9 +312,9 @@ class TelegramChatAuthorizationTests(unittest.TestCase):
 
     def test_all_forwarding_handlers_ignore_other_chats(self):
         dispatcher = FakeDispatcher()
-        updater = types.SimpleNamespace(dispatcher=dispatcher)
+        application = dispatcher
         discord_bot = Mock()
-        BOT_FUNCTIONS["load_telegram_logic"](updater, discord_bot)
+        BOT_FUNCTIONS["load_telegram_logic"](application, discord_bot)
         forwarding_handlers = [
             handler
             for handler in dispatcher.handlers
@@ -259,24 +330,25 @@ class TelegramChatAuthorizationTests(unittest.TestCase):
 
         with patch.dict("os.environ", {"TELEGRAM_CHAT_ID": "123"}):
             for handler in forwarding_handlers:
-                with self.subTest(handler=handler.callback.__name__):
-                    handler.callback(update, context)
+                with self.subTest(
+                    handler=getattr(handler.callback, "__name__", "partial")
+                ):
+                    asyncio.run(handler.callback(update, context))
 
         context.bot.get_file.assert_not_called()
-        discord_bot.loop.create_task.assert_not_called()
+        discord_bot.get_channel.assert_not_called()
 
     def test_error_handler_logs_non_string_error_and_missing_update(self):
         dispatcher = FakeDispatcher()
-        updater = types.SimpleNamespace(dispatcher=dispatcher)
-        BOT_FUNCTIONS["load_telegram_logic"](updater, Mock())
+        BOT_FUNCTIONS["load_telegram_logic"](dispatcher, Mock())
         update = types.SimpleNamespace(
             effective_message=types.SimpleNamespace(text="message")
         )
         context = types.SimpleNamespace(error=RuntimeError("network failure"))
 
         with patch.object(BOT_FUNCTIONS["telegram_bot_module"], "tprint") as log:
-            dispatcher.error_handler(update, context)
-            dispatcher.error_handler(None, None)
+            asyncio.run(dispatcher.error_handler(update, context))
+            asyncio.run(dispatcher.error_handler(None, None))
 
         self.assertEqual(log.call_count, 2)
         self.assertIn("network failure", log.call_args_list[0].args[0])
@@ -284,8 +356,24 @@ class TelegramChatAuthorizationTests(unittest.TestCase):
 
 
 class MediaBridgeTests(unittest.TestCase):
+    def test_telegram_file_download_uses_async_api(self):
+        telegram_file = types.SimpleNamespace(
+            download_as_bytearray=AsyncMock(return_value=bytearray(b"file bytes"))
+        )
+        context = types.SimpleNamespace(
+            bot=types.SimpleNamespace(get_file=AsyncMock(return_value=telegram_file))
+        )
+
+        result = asyncio.run(
+            BOT_FUNCTIONS["download_telegram_file"](context, "file-id")
+        )
+
+        context.bot.get_file.assert_awaited_once_with("file-id")
+        telegram_file.download_as_bytearray.assert_awaited_once()
+        self.assertEqual(result.getvalue(), b"file bytes")
+
     def test_discord_attachments_are_sent_to_telegram_as_links(self):
-        telegram_bot = Mock()
+        telegram_bot = Mock(send_message=AsyncMock())
         message = types.SimpleNamespace(
             author=types.SimpleNamespace(nick="alice"),
             attachments=[
@@ -295,7 +383,9 @@ class MediaBridgeTests(unittest.TestCase):
         )
 
         with patch.dict("os.environ", {"TELEGRAM_CHAT_ID": "123"}):
-            BOT_FUNCTIONS["send_attachments_to_telegram"](telegram_bot, message)
+            asyncio.run(
+                BOT_FUNCTIONS["send_attachments_to_telegram"](telegram_bot, message)
+            )
 
         self.assertEqual(
             telegram_bot.send_message.call_args_list,

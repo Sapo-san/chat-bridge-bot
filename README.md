@@ -28,18 +28,18 @@ Puente para chats de Discord y Telegram. Hice este mini proyecto para ejercitar 
 - Puente a chat de Whatsapp
 
 ## Descripción de la implementación
-En pocas palabras, invoco dos instancias (una del cliente de Discord.py y otra del cliente de python-telegram-bot) y las dejo funcionando cada una en su propio thread. Cuando una instancia recibe un mensaje, imprime en consola el mensaje y luego invoca metodos de la otra instancia para enviar el mensaje a la otra plataforma.
+Discord y Telegram se ejecutan en el mismo event loop asíncrono. Cuando una instancia recibe un mensaje, el bot lo imprime en consola y lo reenvía a la otra plataforma.
 
 ## Dependencias
-Programado Python 3.10
+Requiere Python 3.15.2.
 
-**Output de ```pip list```**
+Versiones de las dependencias:
 
 ```bash
-colorama              0.4.5
-discord.py            1.7.3
-python-dotenv         0.20.0
-python-telegram-bot   13.13
+colorama              0.4.6
+discord.py            2.7.1
+python-dotenv         1.2.4
+python-telegram-bot   22.8
 ```
 ## Para iniciar el bot
 En carpeta raiz, crear archivo ```.env``` con las siguientes variables:
@@ -49,8 +49,20 @@ En carpeta raiz, crear archivo ```.env``` con las siguientes variables:
 - DISCORD_CHANNEL_ID -> id del canal del servidor de Discord al que se le hará puente
 
 Los mensajes predeterminados del bot ya están incluidos en el proyecto; no es necesario crear archivos adicionales.
+En el Discord Developer Portal, habilitar **Message Content Intent** para la aplicación del bot.
 
-Después de instalar dependencias, inciar bot con ```python main.py```
+Con Python 3.15.2 instalado, crear y activar un entorno virtual e instalar las dependencias:
+
+```bash
+python -m venv .venv
+# Windows
+.venv\Scripts\activate
+# macOS/Linux
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+```
+
+Iniciar el bot con ```python main.py```.
 
 ## Ejecutar pruebas
 Desde la carpeta raiz, ejecutar ```python -m unittest discover -v```. Las pruebas usan dobles de prueba para no necesitar tokens ni conectarse a Discord o Telegram.

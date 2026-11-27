@@ -24,21 +24,21 @@ def print_msg_on_console(message):
     else: # Si no hay attachment, probablemente es solo texto...
         dprint(f"{get_discord_author_name(message.author)}: {message.content}")
 
-def build_and_send_telegram_message(tgBot, message):
+async def build_and_send_telegram_message(tgBot, message):
     '''
     Crea y envia un mensaje a telegram
     '''
-    tgBot.send_message(
+    await tgBot.send_message(
         chat_id=getenv("TELEGRAM_CHAT_ID"),
         text=f"{get_discord_author_name(message.author)}: {message.content}",
     )
 
-def send_attachments_to_telegram(tgBot, message):
+async def send_attachments_to_telegram(tgBot, message):
     '''
         Crea y envia videos/imagenes como un link a telegram
     '''
     for elem in message.attachments:
-        tgBot.send_message(
+        await tgBot.send_message(
             chat_id=getenv("TELEGRAM_CHAT_ID"),
             text=f"{get_discord_author_name(message.author)}: {elem.url}",
         )
@@ -68,12 +68,12 @@ def load_discord_logic(client, telegramBot):
             if len(message.attachments) == 0:
 
                 # construir y enviar mensaje a telegram
-                build_and_send_telegram_message(telegramBot.bot, message)
+                await build_and_send_telegram_message(telegramBot, message)
             
             # Si tiene adjuntos...
             else:
                 # enviar attachments como links
-                send_attachments_to_telegram(telegramBot.bot, message)
+                await send_attachments_to_telegram(telegramBot, message)
 
             
     
