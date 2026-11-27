@@ -9,10 +9,9 @@ Whatsapp: GREEN
 Errores: RED
 
 '''
-from colorama import Fore
 from datetime import datetime
 
-
+from colorama import Fore
 
 colors = {
     "discord": Fore.MAGENTA,
@@ -20,14 +19,14 @@ colors = {
     "whatsapp" : Fore.GREEN
 }
 
-def tprint(text):
+def tprint(text: str) -> None:
     '''
     Telegram printer
     '''
     now = datetime.now()
     print(colors["telegram"] + now.strftime("[%Y/%m/%d | %H:%M:%S] ") + text + Fore.RESET)
 
-def dprint(text):
+def dprint(text: str) -> None:
     '''
     Discord printer
     '''
@@ -36,7 +35,7 @@ def dprint(text):
 
 # ----------------------------------------------------------------------
 
-def wprint(text):
+def wprint(text: str) -> None:
     '''
     Whatsapp printer
 

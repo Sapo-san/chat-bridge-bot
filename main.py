@@ -1,40 +1,21 @@
 import asyncio
 import logging
-from os import getenv
 
 import discord
 from dotenv import load_dotenv
 from telegram.ext import Application
 
-from src.discordBot import load_discord_logic
+from src.config import ConfigurationError, Settings
 from src.messages import missing_env_vars
-from src.telegramBot import load_telegram_logic
+from src.platforms.discord_adapter import register_discord_handlers
+from src.platforms.telegram_adapter import register_telegram_handlers
 
 
-REQUIRED_ENV_VARS = (
-    "DISCORD_BOT_TOKEN",
-    "TELEGRAM_BOT_TOKEN",
-    "TELEGRAM_CHAT_ID",
-    "DISCORD_CHANNEL_ID",
-)
-
-
-def verify_env():
-    """Check that all required environment variables are present."""
-    missing_variables = [
-        variable for variable in REQUIRED_ENV_VARS if not getenv(variable)
-    ]
-
-    if not missing_variables:
-        return True
-
-    print(missing_env_vars)
-    for variable in missing_variables:
-        print(f" - {variable}")
-    return False
-
-
-async def run_services(discord_bot, telegram_application, discord_token):
+async def run_services(
+    discord_bot: discord.Client,
+    telegram_application: Application,
+    discord_token: str,
+) -> None:
     """Run both clients on one asyncio loop and shut them down cleanly."""
     updater = telegram_application.updater
     if updater is None:
@@ -71,27 +52,31 @@ async def run_services(discord_bot, telegram_application, discord_token):
                     await discord_bot.close()
 
 
-def main():
+def main() -> None:
     load_dotenv()
-    if not verify_env():
-        raise SystemExit(1)
 
-    discord_token = getenv("DISCORD_BOT_TOKEN")
-    telegram_token = getenv("TELEGRAM_BOT_TOKEN")
+    try:
+        settings = Settings.from_environment()
+    except ConfigurationError as error:
+        if error.missing_variables:
+            print(missing_env_vars)
+            for variable in error.missing_variables:
+                print(f" - {variable}")
+        else:
+            print(error)
+        raise SystemExit(1) from None
 
     intents = discord.Intents.default()
     intents.message_content = True
     discord_bot = discord.Client(intents=intents)
-    telegram_application = (
-        Application.builder().token(telegram_token).build()
-    )
+    telegram_application = Application.builder().token(settings.telegram_token).build()
 
-    load_discord_logic(discord_bot, telegram_application.bot)
-    load_telegram_logic(telegram_application, discord_bot)
+    register_discord_handlers(discord_bot, telegram_application.bot, settings)
+    register_telegram_handlers(telegram_application, discord_bot, settings)
 
     try:
         asyncio.run(
-            run_services(discord_bot, telegram_application, discord_token)
+            run_services(discord_bot, telegram_application, settings.discord_token)
         )
     except KeyboardInterrupt:
         print("--- CTRL + C Detected ---")
