@@ -48,32 +48,6 @@ En carpeta raiz, crear archivo ```.env``` con las siguientes variables:
 - TELEGRAM_CHAT_ID -> id del chat de Telegram al que se le hará puente (Como obtener ID del chat [aquí](https://stackoverflow.com/questions/32423837/telegram-bot-how-to-get-a-group-chat-id))
 - DISCORD_CHANNEL_ID -> id del canal del servidor de Discord al que se le hará puente
 
-Luego, crear dentro de la carpeta ```src/``` el archivo ```messages.py``` que contendrá strings utilizados por el bot. Plantilla para este archivo detallada al final de este README.
+Los mensajes predeterminados del bot ya están incluidos en el proyecto; no es necesario crear archivos adicionales.
 
 Después de instalar dependencias, inciar bot con ```python main.py```
-
-
-### Plantilla src/messages.py 
-```python
-'''
-    Bot Messages
-'''
-
-missing_env_vars = "Missing enviroment vars: "
-
-help_cmd_telegram = "Bot is for private use, ask deployer for help."
-
-loading_logic = "Loading bot logic..."
-
-sending_image_1 = "sent an image"
-
-sending_image_2 = "with caption"
-
-sending_sticker = "sent a sticker"
-
-sending_video_1 = "sent a video"
-
-sending_video_2 = "with caption"
-
-sending_voice = "sent a voice message"
-```
